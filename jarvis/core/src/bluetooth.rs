@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 pub(crate) mod media;
 mod adapter;
 pub(crate) mod mix;
+mod volume;
+pub use volume::sync_source_volume;
 pub(crate) use adapter::{asks_status, status_reply};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1748,6 +1750,7 @@ pub fn spawn_supervisor(store: crate::settings::Store, mic: Arc<crate::audio::Mi
                     continue;
                 }
                 RUNTIME.write().unwrap().set_output(output.as_ref());
+                volume::sync_source_volume();
                 drop(_guard);
                 let want_mic = s.bt_route_mic && !mic.is_muted();
                 let connected_mac = output.filter(|p| p.mic).map(|p| p.mac);

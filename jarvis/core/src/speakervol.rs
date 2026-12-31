@@ -941,6 +941,15 @@ fn run_amixer(tail: &[&str]) -> Result<std::process::Output, String> {
     }
 }
 
+/// Текущий уровень Станции для внешнего Bluetooth-приёмника.
+/// Mute даёт 0, иначе процент ALSA Master.
+pub fn playback_percent() -> Option<u8> {
+    if is_muted() {
+        return Some(0);
+    }
+    master_percent().map(|pct| pct.clamp(0, 100) as u8)
+}
+
 /// Регулятор Master в процентах.
 fn master_percent() -> Option<i64> {
     if crate::mini1::has_master() {
@@ -1252,21 +1261,28 @@ pub fn duck_end() {
 /// (amixer печатает новое состояние; округление до шага регулятора видно только там).
 fn amixer_set_read(value: &str) -> Result<Option<i64>, String> {
     if crate::mini1::has_master() {
-        return mini1_set_arg(value).map(|s| Some(crate::mini1::pct(s)));
+        let applied = mini1_set_arg(value).map(|s| Some(crate::mini1::pct(s)))?;
+        crate::bluetooth::sync_source_volume();
+        return Ok(applied);
     }
     let out = run_amixer(&["sset", "Master", value])?;
+    crate::bluetooth::sync_source_volume();
     Ok(parse_master(&String::from_utf8_lossy(&out.stdout)).map(|(pct, _)| pct))
 }
 
 fn amixer_set(args: &[&str]) -> Result<(), String> {
     if crate::mini1::has_master() {
         let arg = args.first().copied().ok_or("пустая команда громкости")?;
-        return mini1_set_arg(arg).map(|_| ());
+        mini1_set_arg(arg)?;
+        crate::bluetooth::sync_source_volume();
+        return Ok(());
     }
     let mut full = Vec::with_capacity(2 + args.len());
     full.extend_from_slice(&["sset", "Master"]);
     full.extend_from_slice(args);
-    run_amixer(&full).map(|_| ())
+    run_amixer(&full)?;
+    crate::bluetooth::sync_source_volume();
+    Ok(())
 }
 
 static SAVED_VOLUME: OnceLock<PathBuf> = OnceLock::new();
@@ -1406,8 +1422,12 @@ pub fn set_mute(mute: bool) -> Result<(), String> {
 
 fn apply_mute(mute: bool) -> Result<(), String> {
     // This is the speaker switch. The microphone has its own hardware latch and VQE control.
-    amixer_set(&[if mute { "mute" } else { "unmute" }])?;
-    MUTED.store(mute, Ordering::Release);
+    let previous = MUTED.swap(mute, Ordering::AcqRel);
+    if let Err(e) = amixer_set(&[if mute { "mute" } else { "unmute" }]) {
+        MUTED.store(previous, Ordering::Release);
+        return Err(e);
+    }
+    crate::bluetooth::sync_source_volume();
     Ok(())
 }
 
