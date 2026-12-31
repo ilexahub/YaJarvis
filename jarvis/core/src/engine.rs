@@ -2658,18 +2658,23 @@ impl Engine {
                         }
                     }
                     if let Some(c) = e.cmds.get() {
-                        let offline_home = e.store.with(|s| s.offline_home_commands || s.standalone_no_alice);
-                        if busy
-                            || live.is_some()
-                            || e.music_playing()
-                            || e.music.paused_recently()
-                            || (e.store.wake_enabled() && e.host.wake_access_active.load(Ordering::Acquire))
-                            || offline_home
-                            || e.timers.is_ringing()
-                            || e.timers.stopwatch.active()
-                            || e.saying.load(Ordering::Relaxed)
-                            || e.player.playing()
-                        {
+                        // «Команды умного дома без слова активации» — отдельная настройка.
+                        // Режим без Алисы сам по себе не повод слушать микрофон постоянно:
+                        // распознаватель команд нужен только когда есть чем управлять.
+                        let gate = CmdSpotGate {
+                            busy,
+                            dialog: live.is_some(),
+                            music_playing: e.music_playing(),
+                            music_paused: e.music.paused_recently(),
+                            wake_access: e.store.wake_enabled()
+                                && e.host.wake_access_active.load(Ordering::Acquire),
+                            offline_home: e.store.with(|s| s.offline_home_commands),
+                            ringing: e.timers.is_ringing(),
+                            stopwatch: e.timers.stopwatch.active(),
+                            saying: e.saying.load(Ordering::Relaxed),
+                            player: e.player.playing(),
+                        };
+                        if cmd_spot_listens(gate) {
                             let in_dialog = (live.is_some() || holding) && !mic_muted;
                             let quiet_music = !busy && live.is_none() && e.music_playing();
                             let spot_pcm = cmd_spot_input(
@@ -9069,6 +9074,41 @@ fn spot_feed_input(raw: &[i16], gain_db: i64, remove_gain: bool) -> Option<Vec<i
     Some(raw.iter().map(|&v| (f32::from(v) * k).round() as i16).collect())
 }
 
+/// Что сейчас происходит на колонке. Распознаватель команд нужен только
+/// когда есть что останавливать или чем управлять.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct CmdSpotGate {
+    /// Джарвис занят: слушает вопрос или готовит ответ.
+    busy: bool,
+    /// Идёт разговор с моделью.
+    dialog: bool,
+    music_playing: bool,
+    /// Музыку только что поставили на паузу: «продолжи» ещё ждут.
+    music_paused: bool,
+    /// Плагин взял слово активации и ждёт команду.
+    wake_access: bool,
+    /// «Включи свет», «закрой шторы» без слова активации — отдельная настройка.
+    offline_home: bool,
+    ringing: bool,
+    stopwatch: bool,
+    /// Идёт озвучка ответа: «стоп» и «тише» нужны именно здесь.
+    saying: bool,
+    player: bool,
+}
+
+fn cmd_spot_listens(g: CmdSpotGate) -> bool {
+    g.busy
+        || g.dialog
+        || g.music_playing
+        || g.music_paused
+        || g.wake_access
+        || g.offline_home
+        || g.ringing
+        || g.stopwatch
+        || g.saying
+        || g.player
+}
+
 fn cmd_spot_input<'a>(
     raw: &'a [i16],
     clean: &'a [i16],
@@ -12592,6 +12632,30 @@ return {
         // Разговор, нет музыки или нет усиления — звук не трогаем.
         assert!(super::spot_feed_input(&raw, 15, false).is_none());
         assert!(super::spot_feed_input(&raw, 0, true).is_none());
+    }
+
+    #[test]
+    fn cmd_spot_listens_only_while_there_is_something_to_control() {
+        // Полный простой: ничего не играет, никто не говорит, Джарвис свободен.
+        // Распознаватель команд молчит и не тратит процессор.
+        assert!(!super::cmd_spot_listens(super::CmdSpotGate::default()));
+
+        // Каждый повод по отдельности включает распознаватель.
+        let cases = [
+            super::CmdSpotGate { busy: true, ..Default::default() },
+            super::CmdSpotGate { dialog: true, ..Default::default() },
+            super::CmdSpotGate { music_playing: true, ..Default::default() },
+            super::CmdSpotGate { music_paused: true, ..Default::default() },
+            super::CmdSpotGate { wake_access: true, ..Default::default() },
+            super::CmdSpotGate { offline_home: true, ..Default::default() },
+            super::CmdSpotGate { ringing: true, ..Default::default() },
+            super::CmdSpotGate { stopwatch: true, ..Default::default() },
+            super::CmdSpotGate { saying: true, ..Default::default() },
+            super::CmdSpotGate { player: true, ..Default::default() },
+        ];
+        for gate in cases {
+            assert!(super::cmd_spot_listens(gate), "{gate:?} должен включать распознаватель");
+        }
     }
 
     #[test]
