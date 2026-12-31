@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 pub(crate) mod media;
 mod adapter;
 pub(crate) mod mix;
+pub(crate) mod sink_volume;
 pub(crate) use adapter::{asks_status, status_reply};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

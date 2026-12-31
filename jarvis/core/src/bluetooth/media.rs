@@ -126,8 +126,8 @@ pub(super) fn read_remote(raw: &str, preferred: Option<&str>) -> Option<Remote> 
                 }
                 _ => {}
             }
-            if sink && active {
-                r.stream = true;
+            if sink {
+                if active { r.stream = true; }
                 if let Some(level) = volume { r.transport_volume = Some((path.to_owned(), level)); }
             }
             key = "";
@@ -266,6 +266,21 @@ impl Phone {
         if !self.playing() { return None; }
         let (_, level) = self.0.lock().unwrap().remote.as_ref()?.transport_volume.clone()?;
         Some((i64::from(level) * 100 + 63) / 127)
+    }
+
+    pub(crate) fn sink_link(&self) -> Option<crate::bluetooth::sink_volume::SinkLink> {
+        if super::is_source_mode() {
+            return None;
+        }
+        let focus = self.0.lock().unwrap();
+        let remote = focus.current(Instant::now())?;
+        let (transport, level) = remote.transport_volume.clone()?;
+        Some(crate::bluetooth::sink_volume::SinkLink {
+            device: remote.device.clone(),
+            transport,
+            level,
+            playing: remote.active(),
+        })
     }
 
     /// Only fall back to the station when the phone cannot take the command.
@@ -507,6 +522,7 @@ pub(crate) async fn watch(engine: std::sync::Weak<crate::engine::Engine>) {
             let connected = next.is_some();
             let playing = next.as_ref().is_some_and(Remote::active);
             e.music.phone.0.lock().unwrap().update(next, Instant::now());
+            crate::bluetooth::sink_volume::update_link(e.music.phone.sink_link());
             let previous = last.replace((connected, playing));
             if playing && !previous.is_some_and(|(_, p)| p) {
                 e.music.cancel_voice_resume();

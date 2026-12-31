@@ -213,3 +213,13 @@ fn absolute_volume_is_bound_to_the_playing_sink() {
     assert!(read_remote(&data.replace("uint16 64","uint16 200"), None).unwrap().transport_volume.is_none());
     assert!(read_remote(&data.replace("110b", "110a"), None).is_none());
 }
+
+#[test]
+fn idle_sink_keeps_absolute_volume_for_pause() {
+    let data = player(DEVICE, "paused")
+        + &stream("110b", "idle")
+        + "string \"Volume\"\nvariant uint16 63";
+    let remote = read_remote(&data, None).unwrap();
+    assert_eq!(remote.transport_volume, Some((format!("{DEVICE}/sep1/fd0"), 63)));
+    assert!(!remote.active());
+}

@@ -664,6 +664,7 @@ fn service_volume_changed(pct: i64) {
 /// Громкость поменял человек: синхронизация дома и событие плагинам. Приглушение под разговор
 /// сюда не приходит, а подъём будильника пропускаем.
 fn volume_changed(pct: i64) {
+    crate::bluetooth::sink_volume::master_changed(pct);
     crate::multiroom::house::on_local_volume_changed(pct);
     let Some(emit) = VOLUME_EVENT.get() else { return };
     if is_alarm_vol_active() {
